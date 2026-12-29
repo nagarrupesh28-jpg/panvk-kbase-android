@@ -1,0 +1,66 @@
+name: Build High-Performance Mali-G68 Driver
+
+on:
+  workflow_dispatch:
+    inputs:
+      driver_name:
+        description: 'Driver Name'
+        required: true
+        default: 'Rupesh-Mali-G68-OC'
+
+jobs:
+  compile-g68:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@v4
+
+      - name: Install Build Dependencies & Rust
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y meson ninja-build python3-mako python3-yaml glslang-tools bison flex zip curl git pkg-config cmake llvm-dev libclang-dev clang libclc-18-dev spirv-tools libllvmspirvlib-18-dev
+          rustup default stable
+          cargo install bindgen-cli
+
+      - name: Fetch Mesa Source & Apply Mali Patches
+        run: |
+          mkdir -p work/mesa
+          git init work/mesa
+          git -C work/mesa remote add origin https://freedesktop.org
+          git -C work/mesa fetch --depth=1 origin 5a07217f
+          git -C work/mesa checkout FETCH_HEAD
+          ./scripts/apply-patches.sh --profile g615-v11-csf --mesa "$PWD/work/mesa"
+
+      - name: Build Android Deps & High-Performance Mali-G68 Driver
+        env:
+          CFLAGS: "-O3 -march=armv8.2-a+dotprod+fp16 -DNDEBUG"
+          CXXFLAGS: "-O3 -march=armv8.2-a+dotprod+fp16 -DNDEBUG"
+        run: |
+          ./scripts/build-android-deps.sh --ndk "$ANDROID_NDK_LATEST_HOME"
+          ./scripts/build-android.sh --profile g615-v11-csf --api 29 --ndk "$ANDROID_NDK_LATEST_HOME"
+
+      - name: Package Custom Mali-G68 Zip Driver
+        run: |
+          mkdir -p out_driver
+          SO_FILE=$(find build/android-bionic -name "libvulkan_panfrost.so" | head -n 1)
+          cp "$SO_FILE" out_driver/libvulkan_panfrost.so
+          cat <<EOF > out_driver/meta.json
+          {
+            "schemaVersion": 1,
+            "name": "${{ github.event.inputs.driver_name }}",
+            "description": "High-Performance Mali-G68 (Valhall v9) PanVK Driver",
+            "author": "nagarrupesh28-jpg",
+            "packageVersion": "1",
+            "vendor": "Mesa PanVK",
+            "driverVersion": "27.0.0-OC",
+            "minApi": 29,
+            "libraryName": "libvulkan_panfrost.so"
+          }
+          EOF
+          cd out_driver && zip -r "../${{ github.event.inputs.driver_name }}.zip" .
+
+      - name: Upload Compiled Driver Zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ github.event.inputs.driver_name }}
+          path: ${{ github.event.inputs.driver_name }}.zip
