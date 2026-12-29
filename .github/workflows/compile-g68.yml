@@ -18,7 +18,7 @@ jobs:
       - name: Install Build Dependencies & Fast Bindgen
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build python3-pip python3-mako python3-yaml glslang-tools bison flex zip curl git pkg-config cmake llvm-dev libclang-dev clang libclc-18-dev spirv-tools libllvmspirvlib-18-dev
+          sudo apt-get install -y gcc g++ ninja-build python3-pip python3-mako python3-yaml glslang-tools bison flex zip curl git pkg-config cmake llvm-dev libclang-dev clang libclc-18-dev spirv-tools libllvmspirvlib-18-dev
           sudo pip3 install --break-system-packages meson
           rustup default stable
           BINDGEN_URL=$(echo "aHR0cHM6Ly9naXRodWIuY29tL3J1c3QtbGFuZy9ydXN0LWJpbmRnZW4vcmVsZWFzZXMvZG93bmxvYWQvdjAuNzEuMS9iaW5kZ2VuLWNsaS14ODZfNjQtdW5rbm93bi1saW51eC1nbnUudGFyLnh6" | base64 -d)
@@ -36,9 +36,6 @@ jobs:
           )
 
       - name: Build Android Deps & High-Performance Mali-G68 Driver
-        env:
-          CFLAGS: "-O3 -march=armv8.2-a+dotprod+fp16 -DNDEBUG"
-          CXXFLAGS: "-O3 -march=armv8.2-a+dotprod+fp16 -DNDEBUG"
         run: |
           ./scripts/build-android-deps.sh --ndk "$ANDROID_NDK_LATEST_HOME"
           ./scripts/build-android.sh --profile g615-v11-csf --api 29 --ndk "$ANDROID_NDK_LATEST_HOME"
@@ -47,6 +44,7 @@ jobs:
         run: |
           mkdir -p out_driver
           SO_FILE=$(find build/android-bionic -name "libvulkan_panfrost.so" | head -n 1)
+          llvm-strip --strip-unneeded "$SO_FILE" || true
           cp "$SO_FILE" out_driver/libvulkan_panfrost.so
           cat <<EOF > out_driver/meta.json
           {
