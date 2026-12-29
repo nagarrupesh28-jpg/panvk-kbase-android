@@ -28,28 +28,28 @@ jobs:
       - name: Fetch Mesa & Apply Mali Patches
         run: |
           ./scripts/fetch-mesa.sh "$PWD/work"
-          ./scripts/apply-patches.sh --profile g615-v11-csf --mesa "$PWD/work/mesa"
+          ./scripts/apply-patches.sh --profile g57-v9-jm --mesa "$PWD/work/mesa"
 
       - name: Fix gs_bo_pool Compile Error
         run: |
           find "$PWD/work/mesa" -type f -name "*.c" -exec sed -i 's/out\[3\] = &pool->gs_bo_pool;/out[3] = NULL;/g' {} +
 
       - name: Build Android Deps & High-Performance Mali-G68 Driver
+        env:
+          PANVK_KBASE_RELEASE: "${{ github.event.inputs.driver_name }}"
         run: |
           ./scripts/build-android-deps.sh --ndk "$ANDROID_NDK_LATEST_HOME"
-          ./scripts/build-android.sh --profile g615-v11-csf --api 29 --ndk "$ANDROID_NDK_LATEST_HOME"
+          ./scripts/build-android.sh --profile g57-v9-jm --api 29 --ndk "$ANDROID_NDK_LATEST_HOME"
 
       - name: Package Custom Mali-G68 Zip Driver
         run: |
           mkdir -p out_driver
-          SO_FILE=$(find . -name "libvulkan_panfrost.so" | head -n 1)
-          llvm-strip --strip-unneeded "$SO_FILE" || true
-          cp "$SO_FILE" out_driver/libvulkan_panfrost.so
+          cp "$PWD/dist/android-g57-v9-jm/libvulkan_panfrost.so" out_driver/libvulkan_panfrost.so
           cat <<EOF > out_driver/meta.json
           {
             "schemaVersion": 1,
             "name": "${{ github.event.inputs.driver_name }}",
-            "description": "High-Performance Mali-G68 (Valhall v9) PanVK Driver",
+            "description": "High-Performance Mali-G68 (Valhall v9 JM) PanVK Driver",
             "author": "nagarrupesh28-jpg",
             "packageVersion": "1",
             "vendor": "Mesa PanVK",
