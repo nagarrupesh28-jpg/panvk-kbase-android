@@ -30,9 +30,11 @@ jobs:
           ./scripts/fetch-mesa.sh "$PWD/work"
           ./scripts/apply-patches.sh --profile g615-v11-csf --mesa "$PWD/work/mesa"
 
-      - name: Fix gs_bo_pool Compile Error
+      - name: Fix Compile & Swapchain -1000072003 Error
         run: |
           find "$PWD/work/mesa" -type f -name "*.c" -exec sed -i 's/out\[3\] = &pool->gs_bo_pool;/out[3] = NULL;/g' {} +
+          sed -i 's/\.tiling = VK_IMAGE_TILING_OPTIMAL,/\.tiling = VK_IMAGE_TILING_LINEAR,/g' "$PWD/work/mesa/src/panfrost/vulkan/panvk_wsi.c"
+          sed -i 's/\.usage = pCreateInfo->imageUsage,/\.usage = pCreateInfo->imageUsage \& (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT),/g' "$PWD/work/mesa/src/panfrost/vulkan/panvk_wsi.c"
 
       - name: Build Android Deps & High-Performance Mali-G68 Driver
         env:
