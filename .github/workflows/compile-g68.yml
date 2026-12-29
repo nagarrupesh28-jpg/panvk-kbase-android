@@ -28,7 +28,7 @@ jobs:
       - name: Fetch Mesa & Apply Mali Patches
         run: |
           ./scripts/fetch-mesa.sh "$PWD/work"
-          ./scripts/apply-patches.sh --profile g57-v9-jm --mesa "$PWD/work/mesa"
+          ./scripts/apply-patches.sh --profile g615-v11-csf --mesa "$PWD/work/mesa"
 
       - name: Fix gs_bo_pool Compile Error
         run: |
@@ -39,12 +39,12 @@ jobs:
           PANVK_KBASE_RELEASE: "${{ github.event.inputs.driver_name }}"
         run: |
           ./scripts/build-android-deps.sh --ndk "$ANDROID_NDK_LATEST_HOME"
-          ./scripts/build-android.sh --profile g57-v9-jm --api 29 --ndk "$ANDROID_NDK_LATEST_HOME"
+          ./scripts/build-android.sh --profile g615-v11-csf --api 29 --ndk "$ANDROID_NDK_LATEST_HOME"
 
       - name: Package Custom Mali-G68 Zip Driver
         run: |
           mkdir -p out_driver
-          cp "$PWD/dist/android-g57-v9-jm/libvulkan_panfrost.so" out_driver/libvulkan_panfrost.so
+          cp "$PWD/dist/android-g615-v11-csf/libvulkan_panfrost.so" out_driver/libvulkan_panfrost.so
           cat <<EOF > out_driver/meta.json
           {
             "schemaVersion": 1,
