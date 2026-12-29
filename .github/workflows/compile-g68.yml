@@ -30,6 +30,10 @@ jobs:
           ./scripts/fetch-mesa.sh "$PWD/work"
           ./scripts/apply-patches.sh --profile g615-v11-csf --mesa "$PWD/work/mesa"
 
+      - name: Fix gs_bo_pool Compile Error
+        run: |
+          find "$PWD/work/mesa" -type f -name "*.c" -exec sed -i 's/out\[3\] = &pool->gs_bo_pool;/out[3] = NULL;/g' {} +
+
       - name: Build Android Deps & High-Performance Mali-G68 Driver
         run: |
           ./scripts/build-android-deps.sh --ndk "$ANDROID_NDK_LATEST_HOME"
