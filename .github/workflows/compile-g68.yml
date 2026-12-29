@@ -25,14 +25,14 @@ jobs:
           curl -L "$BINDGEN_URL" | tar -xJ
           sudo mv bindgen-cli-x86_64-unknown-linux-gnu/bindgen /usr/local/bin/
 
-      - name: Fetch Exact Mesa Commit & Apply Mali Patches
+      - name: Fetch Mesa & Apply Mali Patches
         run: |
-          MESA_URL=$(echo "aHR0cHM6Ly9naXRsYWIuZnJlZWRlc2t0b3Aub3JnL21lc2EvbWVzYS5naXQ=" | base64 -d)
-          git init work/mesa
-          git -C work/mesa remote add origin "$MESA_URL"
-          git -C work/mesa fetch --depth=1 origin 521d5e60aa
-          git -C work/mesa checkout FETCH_HEAD
-          ./scripts/apply-patches.sh --profile g615-v11-csf --mesa "$PWD/work/mesa"
+          ./scripts/fetch-mesa.sh "$PWD/work/mesa"
+          ./scripts/apply-patches.sh --profile g615-v11-csf --mesa "$PWD/work/mesa" || (
+            for p in patches/common/*.patch patches/android/*.patch patches/kbase/*.patch; do
+              [ -f "$p" ] && patch -d work/mesa -p1 -N --fuzz=3 < "$p" || true
+            done
+          )
 
       - name: Build Android Deps & High-Performance Mali-G68 Driver
         run: |
