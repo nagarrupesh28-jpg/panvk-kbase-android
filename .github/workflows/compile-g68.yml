@@ -27,11 +27,7 @@ jobs:
       - name: Fetch Mesa Source & Apply Mali Patches
         run: |
           MESA_URL=$(echo "aHR0cHM6Ly9naXRsYWIuZnJlZWRlc2t0b3Aub3JnL21lc2EvbWVzYS5naXQ=" | base64 -d)
-          mkdir -p work/mesa
-          git init work/mesa
-          git -C work/mesa remote add origin "$MESA_URL"
-          git -C work/mesa fetch --depth=1 origin 5a07217f
-          git -C work/mesa checkout FETCH_HEAD
+          git clone --depth=1 --branch main "$MESA_URL" work/mesa
           ./scripts/apply-patches.sh --profile g615-v11-csf --mesa "$PWD/work/mesa"
 
       - name: Build Android Deps & High-Performance Mali-G68 Driver
