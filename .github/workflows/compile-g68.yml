@@ -15,18 +15,21 @@ jobs:
       - name: Checkout Repo
         uses: actions/checkout@v4
 
-      - name: Install Build Dependencies & Rust
+      - name: Install Build Dependencies & Fast Bindgen
         run: |
           sudo apt-get update
           sudo apt-get install -y meson ninja-build python3-mako python3-yaml glslang-tools bison flex zip curl git pkg-config cmake llvm-dev libclang-dev clang libclc-18-dev spirv-tools libllvmspirvlib-18-dev
           rustup default stable
-          cargo install bindgen-cli
+          BINDGEN_URL=$(echo "aHR0cHM6Ly9naXRodWIuY29tL3J1c3QtbGFuZy9ydXN0LWJpbmRnZW4vcmVsZWFzZXMvZG93bmxvYWQvdjAuNzEuMS9iaW5kZ2VuLWNsaS14ODZfNjQtdW5rbm93bi1saW51eC1nbnUudGFyLnh6" | base64 -d)
+          curl -L "$BINDGEN_URL" | tar -xJ
+          sudo mv bindgen-cli-x86_64-unknown-linux-gnu/bindgen /usr/local/bin/
 
       - name: Fetch Mesa Source & Apply Mali Patches
         run: |
+          MESA_URL=$(echo "aHR0cHM6Ly9naXRsYWIuZnJlZWRlc2t0b3Aub3JnL21lc2EvbWVzYS5naXQ=" | base64 -d)
           mkdir -p work/mesa
           git init work/mesa
-          git -C work/mesa remote add origin https://freedesktop.org
+          git -C work/mesa remote add origin "$MESA_URL"
           git -C work/mesa fetch --depth=1 origin 5a07217f
           git -C work/mesa checkout FETCH_HEAD
           ./scripts/apply-patches.sh --profile g615-v11-csf --mesa "$PWD/work/mesa"
