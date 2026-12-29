@@ -27,12 +27,8 @@ jobs:
 
       - name: Fetch Mesa & Apply Mali Patches
         run: |
-          ./scripts/fetch-mesa.sh "$PWD/work/mesa"
-          ./scripts/apply-patches.sh --profile g615-v11-csf --mesa "$PWD/work/mesa" || (
-            for p in patches/common/*.patch patches/android/*.patch patches/kbase/*.patch; do
-              [ -f "$p" ] && patch -d work/mesa -p1 -N --fuzz=3 < "$p" || true
-            done
-          )
+          ./scripts/fetch-mesa.sh "$PWD/work"
+          ./scripts/apply-patches.sh --profile g615-v11-csf --mesa "$PWD/work/mesa"
 
       - name: Build Android Deps & High-Performance Mali-G68 Driver
         run: |
