@@ -30,11 +30,21 @@ jobs:
           ./scripts/fetch-mesa.sh "$PWD/work"
           ./scripts/apply-patches.sh --profile g615-v11-csf --mesa "$PWD/work/mesa"
 
-      - name: Fix Compile & Swapchain -1000072003 Error
+      - name: Fix Compile & Disable Image Compression Control (-1000072003)
         run: |
-          find "$PWD/work/mesa" -type f -name "*.c" -exec sed -i 's/out\[3\] = &pool->gs_bo_pool;/out[3] = NULL;/g' {} +
-          sed -i 's/\.tiling = VK_IMAGE_TILING_OPTIMAL,/\.tiling = VK_IMAGE_TILING_LINEAR,/g' "$PWD/work/mesa/src/panfrost/vulkan/panvk_wsi.c"
-          sed -i 's/\.usage = pCreateInfo->imageUsage,/\.usage = pCreateInfo->imageUsage \& (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT),/g' "$PWD/work/mesa/src/panfrost/vulkan/panvk_wsi.c"
+          python3 - <<'EOF'
+          import glob, re
+
+          for path in glob.glob("work/mesa/src/panfrost/**/*.c", recursive=True):
+              with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                  txt = f.read()
+              new_txt = txt.replace("out[3] = &pool->gs_bo_pool;", "out[3] = NULL;")
+              new_txt = re.sub(r'(\.EXT_image_compression_control\s*=\s*)[^,\n]+', r'\1false', new_txt)
+              if new_txt != txt:
+                  print("PATCHED:", path)
+                  with open(path, "w", encoding="utf-8") as f:
+                      f.write(new_txt)
+          EOF
 
       - name: Build Android Deps & High-Performance Mali-G68 Driver
         env:
