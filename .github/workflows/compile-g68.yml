@@ -30,36 +30,24 @@ jobs:
           ./scripts/fetch-mesa.sh "$PWD/work"
           ./scripts/apply-patches.sh --profile g615-v11-csf --mesa "$PWD/work/mesa"
 
-      - name: Full Fix Compile & Swapchain Crash (-1000072003)
+      - name: Fix Compile & Exynos AHB Swapchain (-1000072003)
         run: |
-          python3 - <<'EOF'
-          import glob, re
-
-          for pattern in ["work/mesa/src/panfrost/**/*.[ch]", "work/mesa/src/vulkan/wsi/**/*.[ch]"]:
-              for path in glob.glob(pattern, recursive=True):
-                  with open(path, "r", encoding="utf-8", errors="ignore") as f:
-                      txt = f.read()
-                  new_txt = txt.replace("out[3] = &pool->gs_bo_pool;", "out[3] = NULL;")
-                  new_txt = re.sub(r'(\.EXT_image_compression_control\s*=\s*)[^,\n}]+', r'\1false', new_txt)
-                  new_txt = re.sub(r'(\.EXT_image_compression_control_swapchain\s*=\s*)[^,\n}]+', r'\1false', new_txt)
-                  new_txt = new_txt.replace("VK_ERROR_COMPRESSION_EXHAUSTED_EXT", "VK_SUCCESS")
-                  if new_txt != txt:
-                      print("PATCHED:", path)
-                      with open(path, "w", encoding="utf-8") as f:
-                          f.write(new_txt)
-
-          for path in glob.glob("work/mesa/src/vulkan/wsi/wsi_common*.c"):
-              with open(path, "r", encoding="utf-8", errors="ignore") as f:
-                  txt = f.read()
-              new_txt = txt.replace(
-                  "VK_STRUCTURE_TYPE_IMAGE_COMPRESSION_CONTROL_EXT",
-                  "0x7fffffff /* disabled_compression_control */"
-              )
+          python3 -c '
+          import glob
+          for path in glob.glob("work/mesa/src/panfrost/**/*.c", recursive=True):
+              txt = open(path, encoding="utf-8", errors="ignore").read()
+              new_txt = txt.replace("out[3] = &pool->gs_bo_pool;", "out[3] = NULL;")
               if new_txt != txt:
-                  print("WSI_SWAPCHAIN_PATCHED:", path)
-                  with open(path, "w", encoding="utf-8") as f:
-                      f.write(new_txt)
-          EOF
+                  print("PATCHED:", path)
+                  open(path, "w", encoding="utf-8").write(new_txt)
+          p = "work/mesa/src/vulkan/runtime/vk_android.c"
+          txt = open(p, encoding="utf-8").read()
+          old_s = "   if (why)\n      return VK_ERROR_INVALID_EXTERNAL_HANDLE;"
+          new_s = "   if (why && (!h || h->numFds < 1 || max_planes < 1 || !d->width || !d->height))\n      return VK_ERROR_INVALID_EXTERNAL_HANDLE;"
+          assert old_s in txt, "target block not found"
+          open(p, "w", encoding="utf-8").write(txt.replace(old_s, new_s, 1))
+          print("PATCHED_EXYNOS_AHB:", p)
+          '
 
       - name: Build Android Deps & High-Performance Mali-G68 Driver
         env:
@@ -78,17 +66,17 @@ jobs:
             "name": "${{ github.event.inputs.driver_name }}",
             "description": "High-Performance Mali-G68 (Valhall v9 JM) PanVK Driver",
             "author": "nagarrupesh28-jpg",
-            "packageVersion": "2",
+            "packageVersion": "3",
             "vendor": "Mesa PanVK",
-            "driverVersion": "27.0.0-OC-v2",
+            "driverVersion": "27.0.0-OC-v3",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          cd out_driver && zip -r "../${{ github.event.inputs.driver_name }}-v2.zip" .
+          cd out_driver && zip -r "../${{ github.event.inputs.driver_name }}-v3.zip" .
 
       - name: Upload Compiled Driver Zip
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ github.event.inputs.driver_name }}-v2
-          path: ${{ github.event.inputs.driver_name }}-v2.zip
+          name: ${{ github.event.inputs.driver_name }}-v3
+          path: ${{ github.event.inputs.driver_name }}-v3.zip
