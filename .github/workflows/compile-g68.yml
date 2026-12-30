@@ -30,12 +30,11 @@ jobs:
           ./scripts/fetch-mesa.sh "$PWD/work"
           ./scripts/apply-patches.sh --profile g615-v11-csf --mesa "$PWD/work/mesa"
 
-      - name: Fix Compile, D4Ext-Vk11 Compat & Optimal Swapchain
+      - name: Fix Compile, Real Android Surface & Optimal Swapchain
         run: |
           python3 - <<'EOF'
           import glob, re
 
-          # 1. Compile fix + advertise Vulkan 1.3 API version for D4Ext-Vk11 hook
           for path in glob.glob("work/mesa/src/panfrost/**/*.[ch]", recursive=True):
               txt = open(path, encoding="utf-8", errors="ignore").read()
               new_txt = txt.replace("out[3] = &pool->gs_bo_pool;", "out[3] = NULL;")
@@ -45,11 +44,36 @@ jobs:
                   print("PATCHED:", path)
                   open(path, "w", encoding="utf-8").write(new_txt)
 
-          # 2. Match Android BLASTBufferQueue SurfaceCapabilities + Optimal Swapchain in panvk_wsi.c
+          wsi_common_c = "work/mesa/src/vulkan/wsi/wsi_common.c"
+          wtxt = open(wsi_common_c, encoding="utf-8").read()
+          wtxt = wtxt.replace(
+              "struct wsi_interface *iface = wsi_device->wsi[surface->platform];",
+              "uint32_t plat = (surface->platform <= VK_ICD_WSI_PLATFORM_DISPLAY) ? surface->platform : VK_ICD_WSI_PLATFORM_ANDROID;\n   struct wsi_interface *iface = wsi_device->wsi[plat];"
+          )
+          open(wsi_common_c, "w", encoding="utf-8").write(wtxt)
+
           wsi_c = "work/mesa/src/panfrost/vulkan/panvk_wsi.c"
           txt = open(wsi_c, encoding="utf-8").read()
 
-          old_caps = """   pSurfaceCapabilities->surfaceCapabilities = (VkSurfaceCapabilitiesKHR){
+          helper_code = """#include <dlfcn.h>
+          static ANativeWindow *g_panvk_last_window = NULL;
+          static VkSurfaceKHR g_panvk_sys_surface = VK_NULL_HANDLE;
+          static VkInstance g_panvk_sys_instance = VK_NULL_HANDLE;
+          """
+          txt = txt.replace("#include <android/native_window.h>", "#include <android/native_window.h>\n" + helper_code, 1)
+
+          old_caps = """   VkIcdSurfaceAndroid *s = (VkIcdSurfaceAndroid *)surface;
+             int w = s->window ? ANativeWindow_getWidth(s->window) : 64;
+             int h = s->window ? ANativeWindow_getHeight(s->window) : 64;"""
+          new_caps = """   ANativeWindow *win = g_panvk_last_window;
+             if (!win && surface && ((VkIcdSurfaceBase *)surface)->platform == VK_ICD_WSI_PLATFORM_ANDROID)
+                win = ((VkIcdSurfaceAndroid *)surface)->window;
+             int w = win ? ANativeWindow_getWidth(win) : 2304;
+             int h = win ? ANativeWindow_getHeight(win) : 1440;"""
+          assert old_caps in txt, "caps window lookup not found"
+          txt = txt.replace(old_caps, new_caps, 1)
+
+          old_caps_vals = """   pSurfaceCapabilities->surfaceCapabilities = (VkSurfaceCapabilitiesKHR){
                 .minImageCount = 2,
                 .maxImageCount = 4,
                 .currentExtent = {(uint32_t)w, (uint32_t)h},
@@ -65,7 +89,7 @@ jobs:
                                        VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                                        VK_IMAGE_USAGE_SAMPLED_BIT,
              };"""
-          new_caps = """   pSurfaceCapabilities->surfaceCapabilities = (VkSurfaceCapabilitiesKHR){
+          new_caps_vals = """   pSurfaceCapabilities->surfaceCapabilities = (VkSurfaceCapabilitiesKHR){
                 .minImageCount = 3,
                 .maxImageCount = 64,
                 .currentExtent = {(uint32_t)w, (uint32_t)h},
@@ -77,8 +101,19 @@ jobs:
                 .supportedCompositeAlpha = 0xF,
                 .supportedUsageFlags = 0xFF,
              };"""
-          assert old_caps in txt, "surfaceCapabilities block not found"
-          txt = txt.replace(old_caps, new_caps, 1)
+          assert old_caps_vals in txt, "caps vals not found"
+          txt = txt.replace(old_caps_vals, new_caps_vals, 1)
+
+          old_rects = """   VkIcdSurfaceAndroid *s = (VkIcdSurfaceAndroid *)surface;
+             int w = s->window ? ANativeWindow_getWidth(s->window) : 64;
+             int h = s->window ? ANativeWindow_getHeight(s->window) : 64;"""
+          new_rects = """   ANativeWindow *win = g_panvk_last_window;
+             if (!win && surface && ((VkIcdSurfaceBase *)surface)->platform == VK_ICD_WSI_PLATFORM_ANDROID)
+                win = ((VkIcdSurfaceAndroid *)surface)->window;
+             int w = win ? ANativeWindow_getWidth(win) : 2304;
+             int h = win ? ANativeWindow_getHeight(win) : 1440;"""
+          assert old_rects in txt, "rects window lookup not found"
+          txt = txt.replace(old_rects, new_rects, 1)
 
           old_present = """   if (chain->window && chain->images[image_index].ahb) {
                 ANativeWindow_Buffer win_buf;
@@ -108,6 +143,15 @@ jobs:
              }"""
           assert old_present in txt, "present block not found"
           txt = txt.replace(old_present, new_present, 1)
+
+          old_win_assign = """   VkIcdSurfaceAndroid *android_surface = (VkIcdSurfaceAndroid *)surface;
+             chain->window = android_surface->window;"""
+          new_win_assign = """   ANativeWindow *win = g_panvk_last_window;
+             if (!win && surface && surface->platform == VK_ICD_WSI_PLATFORM_ANDROID)
+                win = ((VkIcdSurfaceAndroid *)surface)->window;
+             chain->window = win;"""
+          assert old_win_assign in txt, "win assign not found"
+          txt = txt.replace(old_win_assign, new_win_assign, 1)
 
           start_marker = "   for (uint32_t i = 0; i < num_images; i++) {\n      AHardwareBuffer_Desc desc = {"
           end_marker = "   *swapchain_out = &chain->base;"
@@ -165,8 +209,87 @@ jobs:
 
           """
           txt = txt[:s_idx] + new_loop + txt[e_idx:]
+
+          old_create_surf = """VKAPI_ATTR VkResult VKAPI_CALL
+          panvk_CreateAndroidSurfaceKHR(
+             VkInstance _instance,
+             const VkAndroidSurfaceCreateInfoKHR *pCreateInfo,
+             const VkAllocationCallbacks *pAllocator,
+             VkSurfaceKHR *pSurface)
+          {
+             VK_FROM_HANDLE(vk_instance, instance, _instance);
+             if (!pCreateInfo || !pCreateInfo->window)
+                return VK_ERROR_INITIALIZATION_FAILED;
+
+             VkIcdSurfaceAndroid *surface = vk_alloc2(
+                &instance->alloc, pAllocator, sizeof(*surface), 8,
+                VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
+             if (!surface)
+                return VK_ERROR_OUT_OF_HOST_MEMORY;
+
+             surface->base.platform = VK_ICD_WSI_PLATFORM_ANDROID;
+             surface->window = pCreateInfo->window;
+             ANativeWindow_acquire(surface->window);
+
+             *pSurface = VkIcdSurfaceBase_to_handle(&surface->base);
+             return VK_SUCCESS;
+          }"""
+
+          new_create_surf = """VKAPI_ATTR VkResult VKAPI_CALL
+          panvk_CreateAndroidSurfaceKHR(
+             VkInstance _instance,
+             const VkAndroidSurfaceCreateInfoKHR *pCreateInfo,
+             const VkAllocationCallbacks *pAllocator,
+             VkSurfaceKHR *pSurface)
+          {
+             VK_FROM_HANDLE(vk_instance, instance, _instance);
+             if (!pCreateInfo || !pCreateInfo->window)
+                return VK_ERROR_INITIALIZATION_FAILED;
+
+             g_panvk_last_window = pCreateInfo->window;
+             ANativeWindow_acquire(g_panvk_last_window);
+
+             void *sys_vk = dlopen("/system/lib64/libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+             if (sys_vk) {
+                PFN_vkCreateInstance pfnCreateInst = (PFN_vkCreateInstance)dlsym(sys_vk, "vkCreateInstance");
+                PFN_vkCreateAndroidSurfaceKHR pfnCreateSurf = (PFN_vkCreateAndroidSurfaceKHR)dlsym(sys_vk, "vkCreateAndroidSurfaceKHR");
+                if (pfnCreateInst && pfnCreateSurf) {
+                   if (g_panvk_sys_instance == VK_NULL_HANDLE) {
+                      const char *exts[] = { "VK_KHR_surface", "VK_KHR_android_surface" };
+                      VkApplicationInfo ai = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_1 };
+                      VkInstanceCreateInfo ici = {
+                         .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+                         .pApplicationInfo = &ai,
+                         .enabledExtensionCount = 2,
+                         .ppEnabledExtensionNames = exts,
+                      };
+                      pfnCreateInst(&ici, NULL, &g_panvk_sys_instance);
+                   }
+                   if (g_panvk_sys_instance != VK_NULL_HANDLE &&
+                       pfnCreateSurf(g_panvk_sys_instance, pCreateInfo, NULL, &g_panvk_sys_surface) == VK_SUCCESS &&
+                       g_panvk_sys_surface != VK_NULL_HANDLE) {
+                      *pSurface = g_panvk_sys_surface;
+                      return VK_SUCCESS;
+                   }
+                }
+             }
+
+             VkIcdSurfaceAndroid *surface = vk_alloc2(
+                &instance->alloc, pAllocator, sizeof(*surface), 8,
+                VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
+             if (!surface)
+                return VK_ERROR_OUT_OF_HOST_MEMORY;
+
+             surface->base.platform = VK_ICD_WSI_PLATFORM_ANDROID;
+             surface->window = pCreateInfo->window;
+             *pSurface = VkIcdSurfaceBase_to_handle(&surface->base);
+             return VK_SUCCESS;
+          }"""
+          assert old_create_surf in txt, "panvk_CreateAndroidSurfaceKHR not found"
+          txt = txt.replace(old_create_surf, new_create_surf, 1)
+
           open(wsi_c, "w", encoding="utf-8").write(txt)
-          print("PATCHED_D4EXT_WSI:", wsi_c)
+          print("PATCHED_V8_REAL_SURFACE:", wsi_c)
           EOF
 
       - name: Build Android Deps & High-Performance Mali-G68 Driver
@@ -186,17 +309,17 @@ jobs:
             "name": "${{ github.event.inputs.driver_name }}",
             "description": "High-Performance Mali-G68 (Valhall v9 JM) PanVK Driver",
             "author": "nagarrupesh28-jpg",
-            "packageVersion": "7",
+            "packageVersion": "8",
             "vendor": "Mesa PanVK",
-            "driverVersion": "27.0.0-OC-v7",
+            "driverVersion": "27.0.0-OC-v8",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          cd out_driver && zip -r "../${{ github.event.inputs.driver_name }}-v7.zip" .
+          cd out_driver && zip -r "../${{ github.event.inputs.driver_name }}-v8.zip" .
 
       - name: Upload Compiled Driver Zip
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ github.event.inputs.driver_name }}-v7
-          path: ${{ github.event.inputs.driver_name }}-v7.zip
+          name: ${{ github.event.inputs.driver_name }}-v8
+          path: ${{ github.event.inputs.driver_name }}-v8.zip
