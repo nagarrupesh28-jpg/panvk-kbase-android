@@ -34,19 +34,35 @@ jobs:
         run: |
           python3 -c '
           import glob
+
           for path in glob.glob("work/mesa/src/panfrost/**/*.c", recursive=True):
               txt = open(path, encoding="utf-8", errors="ignore").read()
               new_txt = txt.replace("out[3] = &pool->gs_bo_pool;", "out[3] = NULL;")
               if new_txt != txt:
                   print("PATCHED:", path)
                   open(path, "w", encoding="utf-8").write(new_txt)
-          p = "work/mesa/src/vulkan/runtime/vk_android.c"
-          txt = open(p, encoding="utf-8").read()
+
+          pa = "work/mesa/src/panfrost/vulkan/panvk_android.c"
+          txt = open(pa, encoding="utf-8").read()
+          old_pa = "      if (dev->dispatch_table.GetMemoryFdPropertiesKHR(\n             device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, fd,\n             &fd_props) == VK_SUCCESS) {\n         if (size_out)\n            *size_out = (uint64_t)size;\n         return fd;\n      }"
+          new_pa = "      if (dev->dispatch_table.GetMemoryFdPropertiesKHR(\n             device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, fd,\n             &fd_props) == VK_SUCCESS || size >= 4096) {\n         if (size_out)\n            *size_out = (uint64_t)size;\n         return fd;\n      }"
+          assert old_pa in txt, "panvk_android.c target not found"
+          open(pa, "w", encoding="utf-8").write(txt.replace(old_pa, new_pa, 1))
+          print("PATCHED_PANVK_ANDROID:", pa)
+
+          va = "work/mesa/src/vulkan/runtime/vk_android.c"
+          txt = open(va, encoding="utf-8").read()
           old_s = "   if (why)\n      return VK_ERROR_INVALID_EXTERNAL_HANDLE;"
           new_s = "   if (why && (!h || h->numFds < 1 || max_planes < 1 || !d->width || !d->height))\n      return VK_ERROR_INVALID_EXTERNAL_HANDLE;"
-          assert old_s in txt, "target block not found"
-          open(p, "w", encoding="utf-8").write(txt.replace(old_s, new_s, 1))
-          print("PATCHED_EXYNOS_AHB:", p)
+          assert old_s in txt, "vk_android probe target not found"
+          txt = txt.replace(old_s, new_s, 1)
+
+          old_va = "      if (device->dispatch_table.GetMemoryFdPropertiesKHR(\n             device_h, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, fd,\n             &fd_props) == VK_SUCCESS) {\n         dma_buf = fd;\n         dma_buf_size = size;\n         break;\n      }"
+          new_va = "      if (device->dispatch_table.GetMemoryFdPropertiesKHR(\n             device_h, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, fd,\n             &fd_props) == VK_SUCCESS) {\n         dma_buf = fd;\n         dma_buf_size = size;\n         break;\n      }\n      if (size >= 4096 && dma_buf < 0) {\n         dma_buf = fd;\n         dma_buf_size = size;\n         fd_props.memoryTypeBits = 0x1;\n      }"
+          assert old_va in txt, "vk_android fd_props target not found"
+          txt = txt.replace(old_va, new_va, 1)
+          open(va, "w", encoding="utf-8").write(txt)
+          print("PATCHED_VK_ANDROID:", va)
           '
 
       - name: Build Android Deps & High-Performance Mali-G68 Driver
@@ -66,17 +82,17 @@ jobs:
             "name": "${{ github.event.inputs.driver_name }}",
             "description": "High-Performance Mali-G68 (Valhall v9 JM) PanVK Driver",
             "author": "nagarrupesh28-jpg",
-            "packageVersion": "3",
+            "packageVersion": "4",
             "vendor": "Mesa PanVK",
-            "driverVersion": "27.0.0-OC-v3",
+            "driverVersion": "27.0.0-OC-v4",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          cd out_driver && zip -r "../${{ github.event.inputs.driver_name }}-v3.zip" .
+          cd out_driver && zip -r "../${{ github.event.inputs.driver_name }}-v4.zip" .
 
       - name: Upload Compiled Driver Zip
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ github.event.inputs.driver_name }}-v3
-          path: ${{ github.event.inputs.driver_name }}-v3.zip
+          name: ${{ github.event.inputs.driver_name }}-v4
+          path: ${{ github.event.inputs.driver_name }}-v4.zip
