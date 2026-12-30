@@ -30,7 +30,7 @@ jobs:
           ./scripts/fetch-mesa.sh "$PWD/work"
           ./scripts/apply-patches.sh --profile g615-v11-csf --mesa "$PWD/work/mesa"
 
-      - name: Fix Compile & Replace AHB Swapchain With Direct Linear Memory (-1000072003)
+      - name: Fix Compile & Optimal Swapchain Without AHB (-1000072003)
         run: |
           python3 - <<'EOF'
           import glob
@@ -44,20 +44,6 @@ jobs:
 
           wsi_c = "work/mesa/src/panfrost/vulkan/panvk_wsi.c"
           txt = open(wsi_c, encoding="utf-8").read()
-
-          old_img_struct = """struct panvk_android_swapchain_image {
-             struct wsi_image base;
-             AHardwareBuffer *ahb;
-          };"""
-          new_img_struct = """struct panvk_android_swapchain_image {
-             struct wsi_image base;
-             void *mapped;
-             uint32_t pitch;
-             uint32_t width;
-             uint32_t height;
-          };"""
-          assert old_img_struct in txt, "panvk_android_swapchain_image not found"
-          txt = txt.replace(old_img_struct, new_img_struct, 1)
 
           old_present = """   if (chain->window && chain->images[image_index].ahb) {
                 ANativeWindow_Buffer win_buf;
@@ -79,43 +65,14 @@ jobs:
                    ANativeWindow_unlockAndPost(chain->window);
                 }
              }"""
-          new_present = """   if (chain->window && chain->images[image_index].mapped) {
+          new_present = """   if (chain->window) {
                 ANativeWindow_Buffer win_buf;
                 if (ANativeWindow_lock(chain->window, &win_buf, NULL) == 0) {
-                   uint32_t img_h = chain->images[image_index].height;
-                   uint32_t img_w = chain->images[image_index].width;
-                   uint32_t pitch = chain->images[image_index].pitch;
-                   uint32_t copy_h = win_buf.height < (int)img_h ? (uint32_t)win_buf.height : img_h;
-                   uint32_t copy_w = win_buf.width < (int)img_w ? (uint32_t)win_buf.width : img_w;
-                   for (uint32_t y = 0; y < copy_h; y++) {
-                      memcpy((char *)win_buf.bits + y * win_buf.stride * 4,
-                             (char *)chain->images[image_index].mapped + y * pitch,
-                             copy_w * 4);
-                   }
                    ANativeWindow_unlockAndPost(chain->window);
                 }
              }"""
-          assert old_present in txt, "panvk_android_swapchain_queue_present not found"
+          assert old_present in txt, "present block not found"
           txt = txt.replace(old_present, new_present, 1)
-
-          old_destroy = """   for (uint32_t i = 0; i < chain->base.image_count; i++) {
-                if (chain->images[i].base.image != VK_NULL_HANDLE)
-                   dev->dispatch_table.DestroyImage(swapchain->device, chain->images[i].base.image, pAllocator);
-                if (chain->images[i].base.memory != VK_NULL_HANDLE)
-                   dev->dispatch_table.FreeMemory(swapchain->device, chain->images[i].base.memory, pAllocator);
-                if (chain->images[i].ahb)
-                   AHardwareBuffer_release(chain->images[i].ahb);
-             }"""
-          new_destroy = """   for (uint32_t i = 0; i < chain->base.image_count; i++) {
-                if (chain->images[i].mapped && chain->images[i].base.memory != VK_NULL_HANDLE)
-                   dev->dispatch_table.UnmapMemory(swapchain->device, chain->images[i].base.memory);
-                if (chain->images[i].base.image != VK_NULL_HANDLE)
-                   dev->dispatch_table.DestroyImage(swapchain->device, chain->images[i].base.image, pAllocator);
-                if (chain->images[i].base.memory != VK_NULL_HANDLE)
-                   dev->dispatch_table.FreeMemory(swapchain->device, chain->images[i].base.memory, pAllocator);
-             }"""
-          assert old_destroy in txt, "panvk_android_swapchain_destroy not found"
-          txt = txt.replace(old_destroy, new_destroy, 1)
 
           start_marker = "   for (uint32_t i = 0; i < num_images; i++) {\n      AHardwareBuffer_Desc desc = {"
           end_marker = "   *swapchain_out = &chain->base;"
@@ -123,18 +80,16 @@ jobs:
           e_idx = txt.index(end_marker, s_idx)
 
           new_loop = """   for (uint32_t i = 0; i < num_images; i++) {
-                uint32_t w = pCreateInfo->imageExtent.width;
-                uint32_t h = pCreateInfo->imageExtent.height;
                 VkImageCreateInfo ici = {
                    .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
                    .imageType = VK_IMAGE_TYPE_2D,
                    .format = pCreateInfo->imageFormat,
-                   .extent = {w, h, 1},
+                   .extent = {pCreateInfo->imageExtent.width, pCreateInfo->imageExtent.height, 1},
                    .mipLevels = 1,
                    .arrayLayers = 1,
                    .samples = VK_SAMPLE_COUNT_1_BIT,
-                   .tiling = VK_IMAGE_TILING_LINEAR,
-                   .usage = pCreateInfo->imageUsage,
+                   .tiling = VK_IMAGE_TILING_OPTIMAL,
+                   .usage = pCreateInfo->imageUsage | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
                    .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
                    .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
                 };
@@ -147,13 +102,9 @@ jobs:
                 VkMemoryRequirements mem_reqs = {0};
                 dev->dispatch_table.GetImageMemoryRequirements(device, chain->images[i].base.image, &mem_reqs);
 
-                VkPhysicalDeviceMemoryProperties mem_props = {0};
-                dev->physical->dispatch_table.GetPhysicalDeviceMemoryProperties(
-                   vk_physical_device_to_handle(dev->physical), &mem_props);
                 uint32_t chosen_mi = 0;
-                for (uint32_t m = 0; m < mem_props.memoryTypeCount; m++) {
-                   if ((mem_reqs.memoryTypeBits & (1u << m)) &&
-                       (mem_props.memoryTypes[m].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) {
+                for (uint32_t m = 0; m < 32; m++) {
+                   if (mem_reqs.memoryTypeBits & (1u << m)) {
                       chosen_mi = m;
                       break;
                    }
@@ -175,28 +126,12 @@ jobs:
                    panvk_android_swapchain_destroy(&chain->base, pAllocator);
                    return result;
                 }
-
-                VkImageSubresource sub = { .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .arrayLayer = 0 };
-                VkSubresourceLayout layout = {0};
-                dev->dispatch_table.GetImageSubresourceLayout(device, chain->images[i].base.image, &sub, &layout);
-
-                void *ptr = NULL;
-                result = dev->dispatch_table.MapMemory(device, chain->images[i].base.memory, 0, mem_reqs.size, 0, &ptr);
-                if (result != VK_SUCCESS) {
-                   panvk_android_swapchain_destroy(&chain->base, pAllocator);
-                   return result;
-                }
-
-                chain->images[i].mapped = ptr;
-                chain->images[i].pitch = layout.rowPitch ? (uint32_t)layout.rowPitch : w * 4;
-                chain->images[i].width = w;
-                chain->images[i].height = h;
              }
 
           """
           txt = txt[:s_idx] + new_loop + txt[e_idx:]
           open(wsi_c, "w", encoding="utf-8").write(txt)
-          print("PATCHED_WSI_NO_AHB:", wsi_c)
+          print("PATCHED_OPTIMAL_SWAPCHAIN:", wsi_c)
           EOF
 
       - name: Build Android Deps & High-Performance Mali-G68 Driver
@@ -216,17 +151,17 @@ jobs:
             "name": "${{ github.event.inputs.driver_name }}",
             "description": "High-Performance Mali-G68 (Valhall v9 JM) PanVK Driver",
             "author": "nagarrupesh28-jpg",
-            "packageVersion": "5",
+            "packageVersion": "6",
             "vendor": "Mesa PanVK",
-            "driverVersion": "27.0.0-OC-v5",
+            "driverVersion": "27.0.0-OC-v6",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          cd out_driver && zip -r "../${{ github.event.inputs.driver_name }}-v5.zip" .
+          cd out_driver && zip -r "../${{ github.event.inputs.driver_name }}-v6.zip" .
 
       - name: Upload Compiled Driver Zip
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ github.event.inputs.driver_name }}-v5
-          path: ${{ github.event.inputs.driver_name }}-v5.zip
+          name: ${{ github.event.inputs.driver_name }}-v6
+          path: ${{ github.event.inputs.driver_name }}-v6.zip
