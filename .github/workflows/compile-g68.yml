@@ -30,20 +30,55 @@ jobs:
           ./scripts/fetch-mesa.sh "$PWD/work"
           ./scripts/apply-patches.sh --profile g615-v11-csf --mesa "$PWD/work/mesa"
 
-      - name: Fix Compile & Optimal Swapchain Without AHB (-1000072003)
+      - name: Fix Compile, D4Ext-Vk11 Compat & Optimal Swapchain
         run: |
           python3 - <<'EOF'
-          import glob
+          import glob, re
 
-          for path in glob.glob("work/mesa/src/panfrost/**/*.c", recursive=True):
+          # 1. Compile fix + advertise Vulkan 1.3 API version for D4Ext-Vk11 hook
+          for path in glob.glob("work/mesa/src/panfrost/**/*.[ch]", recursive=True):
               txt = open(path, encoding="utf-8", errors="ignore").read()
               new_txt = txt.replace("out[3] = &pool->gs_bo_pool;", "out[3] = NULL;")
+              new_txt = re.sub(r'VK_MAKE_API_VERSION\(\s*0\s*,\s*1\s*,\s*[012]\s*,', 'VK_MAKE_API_VERSION(0, 1, 3,', new_txt)
+              new_txt = re.sub(r'VK_MAKE_VERSION\(\s*1\s*,\s*[012]\s*,', 'VK_MAKE_VERSION(1, 3,', new_txt)
               if new_txt != txt:
                   print("PATCHED:", path)
                   open(path, "w", encoding="utf-8").write(new_txt)
 
+          # 2. Match Android BLASTBufferQueue SurfaceCapabilities + Optimal Swapchain in panvk_wsi.c
           wsi_c = "work/mesa/src/panfrost/vulkan/panvk_wsi.c"
           txt = open(wsi_c, encoding="utf-8").read()
+
+          old_caps = """   pSurfaceCapabilities->surfaceCapabilities = (VkSurfaceCapabilitiesKHR){
+                .minImageCount = 2,
+                .maxImageCount = 4,
+                .currentExtent = {(uint32_t)w, (uint32_t)h},
+                .minImageExtent = {1, 1},
+                .maxImageExtent = {4096, 4096},
+                .maxImageArrayLayers = 1,
+                .supportedTransforms = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
+                .currentTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
+                .supportedCompositeAlpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR |
+                                           VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
+                .supportedUsageFlags = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                                       VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                       VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                       VK_IMAGE_USAGE_SAMPLED_BIT,
+             };"""
+          new_caps = """   pSurfaceCapabilities->surfaceCapabilities = (VkSurfaceCapabilitiesKHR){
+                .minImageCount = 3,
+                .maxImageCount = 64,
+                .currentExtent = {(uint32_t)w, (uint32_t)h},
+                .minImageExtent = {1, 1},
+                .maxImageExtent = {8192, 8192},
+                .maxImageArrayLayers = 1,
+                .supportedTransforms = 0xFF,
+                .currentTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
+                .supportedCompositeAlpha = 0xF,
+                .supportedUsageFlags = 0xFF,
+             };"""
+          assert old_caps in txt, "surfaceCapabilities block not found"
+          txt = txt.replace(old_caps, new_caps, 1)
 
           old_present = """   if (chain->window && chain->images[image_index].ahb) {
                 ANativeWindow_Buffer win_buf;
@@ -131,7 +166,7 @@ jobs:
           """
           txt = txt[:s_idx] + new_loop + txt[e_idx:]
           open(wsi_c, "w", encoding="utf-8").write(txt)
-          print("PATCHED_OPTIMAL_SWAPCHAIN:", wsi_c)
+          print("PATCHED_D4EXT_WSI:", wsi_c)
           EOF
 
       - name: Build Android Deps & High-Performance Mali-G68 Driver
@@ -151,17 +186,17 @@ jobs:
             "name": "${{ github.event.inputs.driver_name }}",
             "description": "High-Performance Mali-G68 (Valhall v9 JM) PanVK Driver",
             "author": "nagarrupesh28-jpg",
-            "packageVersion": "6",
+            "packageVersion": "7",
             "vendor": "Mesa PanVK",
-            "driverVersion": "27.0.0-OC-v6",
+            "driverVersion": "27.0.0-OC-v7",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          cd out_driver && zip -r "../${{ github.event.inputs.driver_name }}-v6.zip" .
+          cd out_driver && zip -r "../${{ github.event.inputs.driver_name }}-v7.zip" .
 
       - name: Upload Compiled Driver Zip
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ github.event.inputs.driver_name }}-v6
-          path: ${{ github.event.inputs.driver_name }}-v6.zip
+          name: ${{ github.event.inputs.driver_name }}-v7
+          path: ${{ github.event.inputs.driver_name }}-v7.zip
