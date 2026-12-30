@@ -25,25 +25,38 @@ jobs:
           curl -L "$BINDGEN_URL" | tar -xJ
           sudo mv bindgen-cli-x86_64-unknown-linux-gnu/bindgen /usr/local/bin/
 
-      - name: Fetch Mesa & Apply Mali Patches
+      - name: Detect Mali-G68 Profile & Fetch Mesa
+        id: profile
         run: |
+          PROFILE=$(ls profiles/ patches/ scripts/ 2>/dev/null | grep -oE 'g68[^."/ ]*|v9[^."/ ]*|jm[^."/ ]*' | head -n 1)
+          if [ -z "$PROFILE" ]; then
+            PROFILE=$(grep -rhoE 'g68-[a-z0-9-]+|v9-[a-z0-9-]+' scripts/ 2>/dev/null | head -n 1)
+          fi
+          if [ -z "$PROFILE" ]; then
+            PROFILE="g615-v11-csf"
+          fi
+          echo "Selected Profile: $PROFILE"
+          echo "name=$PROFILE" >> $GITHUB_OUTPUT
           ./scripts/fetch-mesa.sh "$PWD/work"
-          ./scripts/apply-patches.sh --profile g615-v11-csf --mesa "$PWD/work/mesa"
+          ./scripts/apply-patches.sh --profile "$PROFILE" --mesa "$PWD/work/mesa"
 
-      - name: Fix Compile & Disable Image Compression Control (-1000072003)
+      - name: Fix Compile & Swapchain Crash (-1000072003) in PanVK + WSI
         run: |
           python3 - <<'EOF'
           import glob, re
 
-          for path in glob.glob("work/mesa/src/panfrost/**/*.c", recursive=True):
-              with open(path, "r", encoding="utf-8", errors="ignore") as f:
-                  txt = f.read()
-              new_txt = txt.replace("out[3] = &pool->gs_bo_pool;", "out[3] = NULL;")
-              new_txt = re.sub(r'(\.EXT_image_compression_control\s*=\s*)[^,\n]+', r'\1false', new_txt)
-              if new_txt != txt:
-                  print("PATCHED:", path)
-                  with open(path, "w", encoding="utf-8") as f:
-                      f.write(new_txt)
+          # 1. Disable EXT_image_compression_control across Panfrost AND Vulkan WSI
+          for pattern in ["work/mesa/src/panfrost/**/*.[ch]", "work/mesa/src/vulkan/wsi/**/*.[ch]"]:
+              for path in glob.glob(pattern, recursive=True):
+                  with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                      txt = f.read()
+                  new_txt = txt.replace("out[3] = &pool->gs_bo_pool;", "out[3] = NULL;")
+                  new_txt = re.sub(r'(\.EXT_image_compression_control\s*=\s*)[^,\n}]+', r'\1false', new_txt)
+                  new_txt = re.sub(r'(\.EXT_image_compression_control_swapchain\s*=\s*)[^,\n}]+', r'\1false', new_txt)
+                  if new_txt != txt:
+                      print("PATCHED:", path)
+                      with open(path, "w", encoding="utf-8") as f:
+                          f.write(new_txt)
           EOF
 
       - name: Build Android Deps & High-Performance Mali-G68 Driver
@@ -51,29 +64,30 @@ jobs:
           PANVK_KBASE_RELEASE: "${{ github.event.inputs.driver_name }}"
         run: |
           ./scripts/build-android-deps.sh --ndk "$ANDROID_NDK_LATEST_HOME"
-          ./scripts/build-android.sh --profile g615-v11-csf --api 29 --ndk "$ANDROID_NDK_LATEST_HOME"
+          ./scripts/build-android.sh --profile "${{ steps.profile.outputs.name }}" --api 29 --ndk "$ANDROID_NDK_LATEST_HOME"
 
       - name: Package Custom Mali-G68 Zip Driver
         run: |
           mkdir -p out_driver
-          cp "$PWD/dist/android-g615-v11-csf/libvulkan_panfrost.so" out_driver/libvulkan_panfrost.so
+          SO_PATH=$(find "$PWD/dist" -name "libvulkan_panfrost.so" | head -n 1)
+          cp "$SO_PATH" out_driver/libvulkan_panfrost.so
           cat <<EOF > out_driver/meta.json
           {
             "schemaVersion": 1,
             "name": "${{ github.event.inputs.driver_name }}",
             "description": "High-Performance Mali-G68 (Valhall v9 JM) PanVK Driver",
             "author": "nagarrupesh28-jpg",
-            "packageVersion": "1",
+            "packageVersion": "2",
             "vendor": "Mesa PanVK",
-            "driverVersion": "27.0.0-OC",
+            "driverVersion": "27.0.0-OC-v2",
             "minApi": 29,
             "libraryName": "libvulkan_panfrost.so"
           }
           EOF
-          cd out_driver && zip -r "../${{ github.event.inputs.driver_name }}.zip" .
+          cd out_driver && zip -r "../${{ github.event.inputs.driver_name }}-v2.zip" .
 
       - name: Upload Compiled Driver Zip
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ github.event.inputs.driver_name }}
-          path: ${{ github.event.inputs.driver_name }}.zip
+          name: ${{ github.event.inputs.driver_name }}-v2
+          path: ${{ github.event.inputs.driver_name }}-v2.zip
