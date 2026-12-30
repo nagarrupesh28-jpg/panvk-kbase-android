@@ -10,7 +10,7 @@ on:
 
 jobs:
   compile-g68:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v4
@@ -18,8 +18,7 @@ jobs:
       - name: Install All Host & Android Build Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc g++ ninja-build python3-pip python3-mako python3-yaml python3-packaging glslang-tools bison flex zip curl git pkg-config cmake llvm-18-dev libclang-18-dev clang-18 libclc-18-dev spirv-tools libllvmspirvlib-18-dev libdrm-dev zlib1g-dev libexpat1-dev libelf-dev libwayland-dev wayland-protocols libx11-dev libx11-xcb-dev libxext-dev libxfixes-dev libxshmfence-dev libxcb1-dev libxcb-glx0-dev libxcb-shm0-dev libxcb-dri3-dev libxcb-present-dev libxcb-sync-dev libxxf86vm-dev libxrandr-dev libsensors-dev
-          sudo ln -sf /usr/bin/llvm-config-18 /usr/local/bin/llvm-config
+          sudo apt-get install -y gcc g++ ninja-build python3-pip python3-mako python3-yaml python3-packaging glslang-tools bison flex zip curl git pkg-config cmake llvm-dev libclang-dev clang libclc-18-dev spirv-tools libspirv-tools-dev libllvmspirvlib-18-dev libdrm-dev zlib1g-dev libexpat1-dev libelf-dev libwayland-dev wayland-protocols libx11-dev libx11-xcb-dev libxext-dev libxfixes-dev libxshmfence-dev libxcb1-dev libxcb-glx0-dev libxcb-shm0-dev libxcb-dri3-dev libxcb-present-dev libxcb-sync-dev libxxf86vm-dev libxrandr-dev libsensors-dev
           sudo pip3 install --break-system-packages meson
           rustup default stable
           BINDGEN_URL=$(echo "aHR0cHM6Ly9naXRodWIuY29tL3J1c3QtbGFuZy9ydXN0LWJpbmRnZW4vcmVsZWFzZXMvZG93bmxvYWQvdjAuNzEuMS9iaW5kZ2VuLWNsaS14ODZfNjQtdW5rbm93bi1saW51eC1nbnUudGFyLnh6" | base64 -d)
@@ -36,7 +35,6 @@ jobs:
           python3 - <<'EOF'
           import glob, re
 
-          # 1. Patch Panfrost & Vulkan WSI to disable all image compression / AFBC swapchain flags (-1000072003)
           for pattern in ["work/mesa/src/panfrost/**/*.[ch]", "work/mesa/src/vulkan/wsi/**/*.[ch]"]:
               for path in glob.glob(pattern, recursive=True):
                   with open(path, "r", encoding="utf-8", errors="ignore") as f:
@@ -50,7 +48,6 @@ jobs:
                       with open(path, "w", encoding="utf-8") as f:
                           f.write(new_txt)
 
-          # 2. Strip VkImageCompressionControlEXT from pNext chain inside wsi_CreateSwapchainKHR
           for path in glob.glob("work/mesa/src/vulkan/wsi/wsi_common*.c"):
               with open(path, "r", encoding="utf-8", errors="ignore") as f:
                   txt = f.read()
@@ -67,7 +64,6 @@ jobs:
       - name: Build Android Deps & High-Performance Mali-G68 Driver
         env:
           PANVK_KBASE_RELEASE: "${{ github.event.inputs.driver_name }}"
-          LLVM_CONFIG: "/usr/bin/llvm-config-18"
         run: |
           ./scripts/build-android-deps.sh --ndk "$ANDROID_NDK_LATEST_HOME"
           ./scripts/build-android.sh --profile g615-v11-csf --api 29 --ndk "$ANDROID_NDK_LATEST_HOME"
